@@ -1,0 +1,3 @@
+reports/*
+!reports/.gitkeep
+inventory/group_vars/migrate/vault.yml

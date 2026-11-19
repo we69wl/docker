@@ -1,0 +1,55 @@
+# find_aio.yml
+- name: Сбор признаков моноблока
+  hosts: all
+  gather_facts: true
+  tasks:
+    - name: Windows — тип корпуса, внутренний дисплей, батарея
+      when: ansible_os_family == 'Windows'
+      ansible.windows.win_shell: |
+        $cs  = Get-CimInstance Win32_ComputerSystem
+        $ch  = (Get-CimInstance Win32_SystemEnclosure).ChassisTypes -join ','
+        # 6 = LVDS, 11 = eDP, 2147483648 = Internal
+        $int = @(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorConnectionParams -ErrorAction SilentlyContinue |
+                 Where-Object { $_.VideoOutputTechnology -in 6,11,2147483648 }).Count
+        $bat = @(Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue).Count
+        [pscustomobject]@{chassis=$ch; internal=$int; battery=$bat;
+                          vendor=$cs.Manufacturer; model=$cs.Model} | ConvertTo-Json -Compress
+      register: raw_win
+      changed_when: false
+
+    - name: Linux — тип корпуса, внутренний дисплей, батарея
+      when: ansible_os_family != 'Windows'
+      ansible.builtin.shell: |
+        ch=$(cat /sys/class/dmi/id/chassis_type 2>/dev/null)
+        int=0
+        for s in /sys/class/drm/card*-eDP-*/status /sys/class/drm/card*-LVDS-*/status; do
+          [ -f "$s" ] && grep -q '^connected' "$s" && int=$((int+1))
+        done
+        bat=$(ls -d /sys/class/power_supply/BAT* 2>/dev/null | wc -l)
+        printf '{"chassis":"%s","internal":%d,"battery":%d,"vendor":"%s","model":"%s"}' \
+          "$ch" "$int" "$bat" "$(cat /sys/class/dmi/id/sys_vendor)" "$(cat /sys/class/dmi/id/product_name)"
+      args: { executable: /bin/bash }
+      register: raw_lin
+      changed_when: false
+
+    - name: Сохранить результат
+      ansible.builtin.set_fact:
+        hw: "{{ (raw_win.stdout if ansible_os_family == 'Windows' else raw_lin.stdout) | from_json }}"
+
+- name: Отчёт
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - ansible.builtin.copy:
+        dest: ./reports/aio_report.csv
+        content: |
+          host;vendor;model;chassis;internal_display;battery;verdict
+          {% for h in groups['all'] if hostvars[h].hw is defined %}
+          {% set x = hostvars[h].hw %}
+          {% set c = (x.chassis | string).split(',') %}
+          {% if '13' in c %}{% set v = 'МОНОБЛОК' %}
+          {% elif x.battery | int > 0 %}{% set v = 'ноутбук' %}
+          {% elif x.internal | int > 0 %}{% set v = 'вероятно моноблок' %}
+          {% else %}{% set v = 'системник' %}{% endif %}
+          {{ h }};{{ x.vendor }};{{ x.model }};{{ x.chassis }};{{ x.internal }};{{ x.battery }};{{ v }}
+          {% endfor %}

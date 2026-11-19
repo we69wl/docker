@@ -1,0 +1,87 @@
+---
+# Апгрейд версии Astra Linux без привязки к доменной миграции.
+#
+# Прогон:
+#   ansible-playbook upgrade.yml -l <хосты_или_группа> -e target_version=1.7.11 --ask-vault-pass
+# Пробный прогон:
+#   ansible-playbook upgrade.yml -l <хосты> -e target_version=1.7.11 -e dry_run=1 --ask-vault-pass
+
+- name: Апгрейд версии Astra Linux
+  hosts: migrate
+  become: true
+  gather_facts: true
+  serial: "{{ batch_size | default(5) }}"
+  max_fail_percentage: 0
+
+  # vars_files:
+  #   - vars.yml
+
+  vars:
+    script: /usr/local/sbin/ad2aldpro.sh
+    state_dir: /var/lib/ad2aldpro
+    dry_run: 0
+    script_env:
+      TARGET_VERSION: "{{ target_version }}"
+      ASTRA_VERSION: "{{ astra_version | default('') }}"
+      LOCAL_MIRROR: "{{ local_mirror | default('') }}"
+      REPO_SOURCE: "{{ repo_source | default('') }}"
+      SYSTEM_UPDATE: "{{ system_update | default('') }}"
+      DRY_RUN: "{{ dry_run }}"
+
+  pre_tasks:
+    - name: Только Astra Linux
+      ansible.builtin.assert:
+        that: ansible_distribution is search('Astra')
+        fail_msg: "{{ inventory_hostname }}: не Astra Linux ({{ ansible_distribution }})"
+      tags: always
+
+    - name: target_version обязателен
+      ansible.builtin.assert:
+        that: target_version is defined and target_version | length > 0
+        fail_msg: "Укажите -e target_version=X.Y.Z, например 1.7.11 или 1.8.5"
+      tags: always
+
+    - name: Копируем скрипт
+      ansible.builtin.copy:
+        src: files/ad2aldpro.sh
+        dest: "{{ script }}"
+        mode: "0750"
+        owner: root
+      tags: always
+
+  tasks:
+    - name: "Апгрейд Astra до {{ target_version }}"
+      ansible.builtin.command: "{{ script }} upgrade"
+      args:
+        creates: "{{ (dry_run | int == 0) | ternary(state_dir ~ '/upgrade.done', omit) }}"
+      environment: "{{ script_env }}"
+      async: 7200
+      poll: 15
+      register: upgrade_result
+
+    - name: Перезагрузка после апгрейда
+      ansible.builtin.reboot:
+        reboot_timeout: 1800
+        msg: "Обновление Astra Linux до {{ target_version }}"
+      when:
+        - dry_run | int == 0
+        - upgrade_result is changed
+
+    - name: Проверка версии после апгрейда
+      ansible.builtin.shell: "cat /etc/astra/build_version 2>/dev/null || cat /etc/astra_version"
+      register: version_check
+      changed_when: false
+      when: dry_run | int == 0
+
+    - name: Итоговая версия
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }}: {{ version_check.stdout | default('не проверено (dry run)') }}"
+
+  post_tasks:
+    - name: Забираем журнал апгрейда
+      ansible.builtin.fetch:
+        src: "{{ state_dir }}/migrate.log"
+        dest: "reports/{{ inventory_hostname }}/"
+        flat: true
+      failed_when: false
+      tags: always

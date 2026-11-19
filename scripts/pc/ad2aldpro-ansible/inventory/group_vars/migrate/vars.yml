@@ -1,0 +1,21 @@
+---
+ad_domain: ATOMTES
+ad_admin: vlaysavin
+
+ald_domain: atomtes.ru
+ald_admin: v.y.savin
+ald_dc: aldpro-dc01.atomtes.ru
+ald_srv_expect: "aldpro-dc"
+
+uid_min: ""          # пусто = определить по idmap из smb.conf
+batch_size: 5        # сколько машин мигрирует одновременно
+
+# Пароли — в vault.yml
+ad_pass: "{{ vault_ad_pass }}"
+ald_pass: "{{ vault_ald_pass }}"
+ansible_become_pass: "{{ vault_become_pass }}"
+
+old_home_symlink: 1
+login_map:
+    vlaysavin: v.y.savin
+    voshram: ssyakimova

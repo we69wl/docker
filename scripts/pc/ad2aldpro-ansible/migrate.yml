@@ -1,0 +1,181 @@
+---
+# Перевод рабочих станций из AD (winbind) в ALD PRO.
+#
+# Полный прогон одной волны:
+#   ansible-playbook migrate.yml -l wave1 --ask-vault-pass
+# Пробный прогон (скрипт с DRY_RUN=1, без перезагрузки):
+#   ansible-playbook migrate.yml -l wave1 -e dry_run=1 --ask-vault-pass
+# Только отдельные этапы:
+#   ansible-playbook migrate.yml -l wave1 --tags pre
+#   ansible-playbook migrate.yml -l wave1 --tags profiles
+
+- name: Миграция AD -> ALD PRO
+  hosts: migrate
+  become: true
+  gather_facts: true
+  serial: "{{ batch_size | default(5) }}"
+  max_fail_percentage: 0          # одна ошибка — волна останавливается
+
+  vars:
+    script: /usr/local/sbin/ad2aldpro.sh
+    state_dir: /var/lib/ad2aldpro
+    dry_run: 0
+    script_env:
+      AD_DOMAIN: "{{ ad_domain }}"
+      AD_ADMIN: "{{ ad_admin }}"
+      ALD_DOMAIN: "{{ ald_domain }}"
+      ALD_ADMIN: "{{ ald_admin }}"
+      ALD_DC: "{{ ald_dc }}"
+      UID_MIN: "{{ uid_min | default('') }}"
+      DRY_RUN: "{{ dry_run }}"
+      # Необязательные параметры (пусто = значение по умолчанию из скрипта)
+      ASTRA_VERSION: "{{ astra_version | default('') }}"
+      LOCAL_MIRROR: "{{ local_mirror | default('') }}"
+      DNS_SERVERS: "{{ dns_servers | default('') }}"
+      DNS_SEARCH: "{{ dns_search | default('') }}"
+      DNS_LOCAL_GW: "{{ dns_local_gw | default('') }}"
+      LOCAL_SUBNET: "{{ local_subnet | default('') }}"
+      RESOLV_LOCK: "{{ resolv_lock | default('') }}"
+      ALD_SRV_EXPECT: "{{ ald_srv_expect | default('') }}"
+      SYSTEM_UPDATE: "{{ system_update | default('') }}"
+      TARGET_VERSION: "{{ target_version | default('') }}"
+      CHRONY_TO_DC: "{{ chrony_to_dc | default('') }}"
+      INSTALL_GETAUTO: "{{ install_getauto | default('') }}"
+      GETAUTO_URL: "{{ getauto_url | default('') }}"
+      REPO_SOURCE: "{{ repo_source | default('') }}"
+      OLD_HOME_SYMLINK: "{{ old_home_symlink | default('') }}"
+
+  pre_tasks:
+    - name: Ansible должен ходить локальной учёткой (после leave доменные перестанут работать)
+      ansible.builtin.command: "grep -q '^{{ ansible_user_id }}:' /etc/passwd"
+      become: false
+      changed_when: false
+      tags: always
+
+    - name: Только Astra Linux
+      ansible.builtin.assert:
+        that: ansible_distribution is search('Astra')
+        fail_msg: "{{ inventory_hostname }}: не Astra Linux ({{ ansible_distribution }})"
+      tags: always
+
+    - name: Пакеты для скрипта
+      ansible.builtin.apt:
+        name: [rsync, bind9-host, chrony]
+        state: present
+      when: dry_run | int == 0
+      tags: always
+
+    - name: Копируем скрипт
+      ansible.builtin.copy:
+        src: files/ad2aldpro.sh
+        dest: "{{ script }}"
+        mode: "0750"
+        owner: root
+      tags: always
+
+  tasks:
+    # ---------- upgrade (отдельный этап; запускается только явно: --tags upgrade) ----------
+    - name: "Этап upgrade: привести Astra к target_version (домен не трогается)"
+      ansible.builtin.command: "{{ script }} upgrade"
+      args:
+        creates: "{{ (dry_run | int == 0) | ternary(state_dir ~ '/upgrade.done', omit) }}"
+      environment: "{{ script_env }}"
+      async: 7200
+      poll: 15
+      register: upgrade_result
+      tags: [never, upgrade]
+
+    - name: Перезагрузка после обновления
+      ansible.builtin.reboot:
+        reboot_timeout: 1800
+        msg: "Обновление Astra Linux до target_version"
+      when:
+        - dry_run | int == 0
+        - upgrade_result is changed
+      tags: [never, upgrade]
+
+    # ---------- pre ----------
+    - name: "Этап pre: карта UID и бэкап"
+      ansible.builtin.command: "{{ script }} pre"
+      args:
+        creates: "{{ (dry_run | int == 0) | ternary(state_dir ~ '/pre.done', omit) }}"
+      environment: "{{ script_env }}"
+      tags: pre
+
+    - name: Забираем карту пользователей на управляющий узел
+      ansible.builtin.fetch:
+        src: "{{ state_dir }}/uid_map.tsv"
+        dest: "reports/{{ inventory_hostname }}/"
+        flat: true
+      failed_when: false
+      tags: pre
+
+    # ---------- leave ----------
+    - name: "Этап leave: выход из AD"
+      ansible.builtin.command: "{{ script }} leave"
+      args:
+        creates: "{{ (dry_run | int == 0) | ternary(state_dir ~ '/leave.done', omit) }}"
+      environment: "{{ script_env | combine({'AD_PASS': ad_pass}) }}"
+      no_log: "{{ hide_secrets | default(true) }}"
+      tags: leave
+
+    # ---------- join ----------
+    - name: "Этап join: ввод в ALD PRO"
+      ansible.builtin.command: "{{ script }} join"
+      args:
+        creates: "{{ (dry_run | int == 0) | ternary(state_dir ~ '/join.done', omit) }}"
+      environment: "{{ script_env | combine({'ALD_PASS': ald_pass}) }}"
+      no_log: "{{ hide_secrets | default(true) }}"
+      async: 7200        # dist-upgrade может идти долго: не держим одну SSH-сессию
+      poll: 15
+      register: join_result
+      tags: join
+
+    - name: Перезагрузка после ввода в домен
+      ansible.builtin.reboot:
+        reboot_timeout: 900
+        msg: "Перевод компьютера в домен ALD PRO"
+      when:
+        - dry_run | int == 0
+        - join_result is changed
+      tags: join
+
+    # ---------- profiles ----------
+    - name: Таблица AD-логин -> логин ALD PRO (если логины называются по-разному)
+      ansible.builtin.copy:
+        content: |
+          {% for ad, ald in (login_map | default({})).items() %}
+          {{ ad }}	{{ ald }}
+          {% endfor %}
+        dest: "{{ state_dir }}/login_map.tsv"
+        mode: "0600"
+        owner: root
+      when: login_map is defined
+      tags: profiles
+
+    - name: "Этап profiles: перенос профилей"
+      ansible.builtin.command: "{{ script }} profiles"
+      args:
+        creates: "{{ (dry_run | int == 0) | ternary(state_dir ~ '/profiles.done', omit) }}"
+      environment: "{{ script_env }}"
+      tags: profiles
+
+    # ---------- проверка ----------
+    - name: Проверка членства в ALD PRO
+      ansible.builtin.shell: |
+        set -e
+        hostname -f | grep -q '\.{{ ald_domain }}$'
+        getent passwd {{ ald_admin }} >/dev/null || getent passwd {{ ald_admin }}@{{ ald_domain }} >/dev/null
+        ! grep -q winbind /etc/nsswitch.conf
+      changed_when: false
+      when: dry_run | int == 0
+      tags: [profiles, verify]
+
+  post_tasks:
+    - name: Забираем журнал миграции
+      ansible.builtin.fetch:
+        src: "{{ state_dir }}/migrate.log"
+        dest: "reports/{{ inventory_hostname }}/"
+        flat: true
+      failed_when: false
+      tags: always
