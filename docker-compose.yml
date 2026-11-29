@@ -101,13 +101,11 @@ services:
   #   networks:
   #     - app-network   # ← добавить сеть
 
-  # markitdown:
-  #   build: ./services/markitdown
-  #   image: markitdown:latest
-  #   container_name: markitdown-service
-  #   restart: unless-stopped
-  #   networks:
-  #     - app-network # Добавлена сеть
+  markitdown:
+    build: ./services/markitdown
+    image: markitdown:latest
+    profiles: ["tools"]
+    stdin_open: true
 
   open-webui:
     image: ghcr.io/open-webui/open-webui:main
