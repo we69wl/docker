@@ -9,7 +9,7 @@ services:
       - ./nginx/www:/var/www:ro
       - ./nginx/sites:/etc/nginx/conf.d:ro
       - ./nginx/ssl:/etc/nginx/ssl:ro
-      - ./certbot/conf:/etc/letsencrypt
+      - ./certbot/conf:/etc/letsencrypt:ro
       - ./certbot/www:/var/www/certbot:rw
       - ./logs/nginx:/var/log/nginx
       - nginx-cache:/var/cache/nginx   # новая строка для кэша
@@ -90,14 +90,16 @@ services:
   #   networks:
   #     - app-network
 
-  certbot:
-    image: certbot/certbot
-    volumes:
-      - ./certbot/conf:/etc/letsencrypt
-      - ./certbot/www:/var/www/certbot
-    entrypoint: /bin/sh -c "trap exit TERM; while :; do certbot renew --deploy-hook 'echo reload > /tmp/reload'; sleep 12h & wait $${!}; done"
-    networks:
-      - app-network   # ← добавить сеть
+  # certbot:
+  #   image: certbot/certbot
+  #   container_name: certbot
+  #   restart: unless-stopped
+  #   volumes:
+  #     - ./certbot/conf:/etc/letsencrypt
+  #     - ./certbot/www:/var/www/certbot
+  #   entrypoint: /bin/sh -c "trap exit TERM; while :; do certbot renew --deploy-hook 'echo reload > /tmp/reload'; sleep 12h & wait $${!}; done"
+  #   networks:
+  #     - app-network   # ← добавить сеть
 
   # markitdown:
   #   build: ./services/markitdown
@@ -110,7 +112,7 @@ services:
   open-webui:
     image: ghcr.io/open-webui/open-webui:main
     container_name: open-webui
-    restart: always
+    restart: unless-stopped
     environment:
       - WEBUI_SECRET_KEY=${WEBUI_SECRET_KEY:?Set WEBUI_SECRET_KEY in .env}
       - OLLAMA_BASE_URL=http://192.168.0.23:11434
@@ -122,13 +124,11 @@ services:
       - DATABASE_POOL_SIZE=8
       - DATABASE_SQLITE_PRAGMA_CACHE_SIZE=-2000
       - DATABASE_SQLITE_PRAGMA_MMAP_SIZE=0
-      
       # Отключаем фоновые генерации (они тоже жрут память)
       - ENABLE_AUTOCOMPLETE_GENERATION=False
       - ENABLE_TITLE_GENERATION=False
       - ENABLE_TAGS_GENERATION=False
       - ENABLE_FOLLOW_UP_GENERATION=False
-      
       # Отключаем локальный Whisper
       - AUDIO_STT_ENGINE=webapi
     volumes:
@@ -153,7 +153,7 @@ services:
       - app-network
     depends_on:
       - open-webui
-  
+
   searxng:
     image: searxng/searxng:latest
     container_name: searxng
@@ -171,7 +171,7 @@ services:
   redis:
     image: docker.io/valkey/valkey:7-alpine
     container_name: searxng-redis
-    command: valkey-server --save 30 1 --loglevel warning
+    command: valkey-server --save "" --appendonly no --loglevel warning
     restart: unless-stopped
     networks:
       - app-network
@@ -183,5 +183,3 @@ networks:
 volumes:
   nginx-cache:
   open-webui-data:
-  docker_open-webui-data:
-    external: true
