@@ -218,6 +218,25 @@ services:
   #     - opensearch
   #   networks:
   #     - app-network
+  ntfy:
+    image: binwiederhier/ntfy:latest
+    container_name: ntfy
+    command: serve
+    restart: unless-stopped
+    environment:
+      - TZ=Europe/Moscow
+      - NTFY_BASE_URL=https://ntfy.savin-it.ru
+      - NTFY_BEHIND_PROXY=true
+      - NTFY_AUTH_FILE=/var/lib/ntfy/user.db
+      - NTFY_AUTH_DEFAULT_ACCESS=deny-all
+      - NTFY_ENABLE_LOGIN=true
+      - NTFY_CACHE_FILE=/var/cache/ntfy/cache.db
+      - NTFY_UPSTREAM_BASE_URL=https://ntfy.sh
+    volumes:
+      - ntfy-data:/var/lib/ntfy
+      - ntfy-cache:/var/cache/ntfy
+    networks:
+      - app-network
 
 networks:
   app-network:
@@ -227,3 +246,5 @@ volumes:
   nginx-cache:
   open-webui-data:
   opensearch-data:
+  ntfy-data:
+  ntfy-cache:
