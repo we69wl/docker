@@ -238,6 +238,15 @@ services:
     networks:
       - app-network
 
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: uptime-kuma
+    restart: unless-stopped
+    volumes:
+      - uptime-kuma-data:/app/data
+    networks:
+      - app-network
+
 networks:
   app-network:
     driver: bridge
@@ -248,3 +257,4 @@ volumes:
   opensearch-data:
   ntfy-data:
   ntfy-cache:
+  uptime-kuma-data:
