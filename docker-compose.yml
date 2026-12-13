@@ -272,6 +272,20 @@ services:
     networks:
       - app-network
 
+  homepage:
+    image: ghcr.io/gethomepage/homepage:latest
+    container_name: homepage
+    restart: unless-stopped
+    environment:
+      - HOMEPAGE_ALLOWED_HOSTS=dash.savin-it.ru
+      - PUID=1000
+      - PGID=1000
+    volumes:
+      - ./services/homepage:/app/config
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - app-network
+
 networks:
   app-network:
     driver: bridge
