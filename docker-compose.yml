@@ -254,6 +254,15 @@ services:
     networks:
       - app-network
 
+  privatebin:
+    image: privatebin/nginx-fpm-alpine:latest
+    container_name: privatebin
+    restart: unless-stopped
+    volumes:
+      - privatebin-data:/srv/data
+    networks:
+      - app-network
+
 networks:
   app-network:
     driver: bridge
@@ -265,3 +274,4 @@ volumes:
   ntfy-data:
   ntfy-cache:
   uptime-kuma-data:
+  privatebin-data:
