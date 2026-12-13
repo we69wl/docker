@@ -263,6 +263,15 @@ services:
     networks:
       - app-network
 
+  memos:
+    image: neosmemo/memos:stable
+    container_name: memos
+    restart: unless-stopped
+    volumes:
+      - memos-data:/var/opt/memos
+    networks:
+      - app-network
+
 networks:
   app-network:
     driver: bridge
@@ -275,3 +284,4 @@ volumes:
   ntfy-cache:
   uptime-kuma-data:
   privatebin-data:
+  memos-data:
