@@ -2,6 +2,14 @@ services:
   nginx:
     build: ./nginx
     container_name: nginx-proxy
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
+    logging:
+      driver: "journald"
+      options:
+        tag: "nginx-proxy"
     ports:
       - "8080:80"
       - "443:443"
@@ -11,7 +19,6 @@ services:
       - ./nginx/ssl:/etc/nginx/ssl:ro
       - ./certbot/conf:/etc/letsencrypt:ro
       - ./certbot/www:/var/www/certbot:rw
-      - ./logs/nginx:/var/log/nginx
       - nginx-cache:/var/cache/nginx   # новая строка для кэша
     restart: unless-stopped
     networks:
