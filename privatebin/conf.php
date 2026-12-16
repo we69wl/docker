@@ -6,7 +6,6 @@ fileupload = true
 burnafterreadingselected = false
 defaultformatter = "plaintext"
 sizelimit = 52428800   ; максимальный размер в байтах (здесь 10 МБ)
-template = "bootstrap"
 
 [expire]
 default = "1week"
