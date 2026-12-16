@@ -258,8 +258,10 @@ services:
     image: privatebin/nginx-fpm-alpine:latest
     container_name: privatebin
     restart: unless-stopped
+    read_only: true
     volumes:
       - privatebin-data:/srv/data
+      - ./privatebin/conf.php:/srv/cfg/conf.php:ro
     networks:
       - app-network
 
