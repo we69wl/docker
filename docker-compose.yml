@@ -314,7 +314,7 @@ services:
       - TRUST_PROXY=1
       - PROXY=http://host.docker.internal:8118
       - ALLOW_EMAIL_LOGIN=true
-      - ALLOW_REGISTRATION=true
+      - ALLOW_REGISTRATION=false
       - ALLOW_SOCIAL_LOGIN=false
       - CREDS_KEY=${LIBRECHAT_CREDS_KEY:?Set in .env}
       - CREDS_IV=${LIBRECHAT_CREDS_IV:?Set in .env}
